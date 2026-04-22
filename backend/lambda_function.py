@@ -1,9 +1,13 @@
+import hashlib
 import json
-import os
 import math
+import os
 import base64
+import threading
+import time
 import urllib.request
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 COHERE_API_KEY = os.environ.get("COHERE_API_KEY", "")
 COHERE_BASE = "https://api.cohere.com/v2"
@@ -12,8 +16,45 @@ CHAT_MODEL = os.environ.get("COHERE_CHAT_MODEL", "command-a-03-2025")
 EMBED_MODEL = os.environ.get("COHERE_EMBED_MODEL", "embed-v4.0")
 RERANK_MODEL = os.environ.get("COHERE_RERANK_MODEL", "rerank-v3.5")
 
+# ------- simple in-memory LRU-ish cache -------
+_CACHE = {}
+_CACHE_ORDER = []
+_CACHE_MAX = 64
+_CACHE_LOCK = threading.Lock()
 
-def cohere_post(path, payload, timeout=90):
+
+def _cache_key(question, parent, n):
+    h = hashlib.sha256()
+    h.update(question.strip().lower().encode())
+    h.update(b"|")
+    if parent:
+        h.update((parent.get("title", "") + "||" + parent.get("description", "")).encode())
+    h.update(b"|")
+    h.update(str(n).encode())
+    return h.hexdigest()
+
+
+def _cache_get(key):
+    with _CACHE_LOCK:
+        v = _CACHE.get(key)
+        if v is not None:
+            try:
+                _CACHE_ORDER.remove(key); _CACHE_ORDER.append(key)
+            except ValueError:
+                pass
+        return v
+
+
+def _cache_put(key, value):
+    with _CACHE_LOCK:
+        _CACHE[key] = value
+        _CACHE_ORDER.append(key)
+        while len(_CACHE_ORDER) > _CACHE_MAX:
+            old = _CACHE_ORDER.pop(0)
+            _CACHE.pop(old, None)
+
+
+def cohere_post(path, payload, timeout=240):
     req = urllib.request.Request(
         f"{COHERE_BASE}{path}",
         data=json.dumps(payload).encode("utf-8"),
@@ -96,21 +137,21 @@ def _text_from_chat(res):
     return "".join(parts).strip()
 
 
-def generate_scenarios(question, n=30, parent=None):
+def _generate_batch(question, n, parent, lens):
+    """Generate a single batch of scenarios biased toward a 'lens' (e.g. utopian, dystopian, black_swan, mundane).
+    Running multiple batches in parallel halves wall-clock time AND increases diversity."""
     if parent:
         user_prompt = (
             f"Original question: {question}\n\n"
-            f"You are branching from THIS SPECIFIC SCENARIO (treat it as the new present reality):\n"
-            f"  Title: {parent.get('title','')}\n"
-            f"  Description: {parent.get('description','')}\n"
-            f"  Horizon: {parent.get('horizon_years','?')} years out\n\n"
-            f"Generate {n} follow-on scenarios that could emerge FROM that path playing out. "
-            f"Each must take the parent scenario as given, then diverge. Return JSON only."
+            f"Branching from THIS scenario (treat as the new present):\n"
+            f"  {parent.get('title','')}: {parent.get('description','')}\n\n"
+            f"Generate {n} follow-on scenarios {lens}. Return JSON only."
         )
     else:
         user_prompt = (
             f"Question: {question}\n\n"
-            f"Generate exactly {n} diverse future scenarios. Return JSON only matching the schema."
+            f"Generate exactly {n} future scenarios {lens}. "
+            f"Each must be specific, vivid, and non-clichéd. Return JSON only."
         )
     payload = {
         "model": CHAT_MODEL,
@@ -119,21 +160,54 @@ def generate_scenarios(question, n=30, parent=None):
             {"role": "user", "content": user_prompt},
         ],
         "response_format": {"type": "json_object", "schema": SCENARIO_SCHEMA},
-        "temperature": 0.9,
-        "max_tokens": 6000,
+        "temperature": 0.95,
+        "max_tokens": 3500,
     }
-    res = cohere_post("/chat", payload)
+    res = cohere_post("/chat", payload, timeout=240)
     text = _text_from_chat(res)
     if not text:
         raise RuntimeError(f"empty chat response: {json.dumps(res)[:400]}")
     data = json.loads(text)
-    scenarios = data.get("scenarios", [])[:n]
-    for s in scenarios:
+    out = data.get("scenarios", []) or []
+    for s in out:
         s.setdefault("key_actors", [])
         s["optimism"] = float(s.get("optimism", 5))
         s["likelihood"] = float(s.get("likelihood", 5))
         s["horizon_years"] = float(s.get("horizon_years", 5))
-    return scenarios
+    return out[:n]
+
+
+_LENSES = [
+    "leaning REALISTIC / MUNDANE: concrete near-term trajectories, muddle-through outcomes, incremental tech adoption, policy drift (optimism 3-8, likelihood 5-9)",
+    "leaning BOLD / TRANSFORMATIVE: utopian breakthroughs, radical social reorganization, surprising positive leaps, and sharp dystopian collapses (mix optimism 1-10, likelihood 3-7)",
+    "leaning WILDCARD / PERSONAL: black-swans that rewrite history, absurd-but-plausible twists, counterintuitive flips where common assumptions invert, and deeply personal human-scale scenarios (mix all, likelihood 1-5 for most)",
+]
+
+
+def generate_scenarios(question, n=24, parent=None):
+    """Generate `n` scenarios by splitting into parallel batches with diverging lenses.
+    Parallelism cuts wall-clock time roughly in proportion to the number of batches."""
+    if parent or n <= 8:
+        lens = "that plausibly follow from that parent path — mix boring continuations, sharp turns, and one wildcard" if parent else "mixing utopian, dystopian, mundane, black-swan, and counterintuitive angles"
+        return _generate_batch(question, n, parent, lens)
+
+    # Split n into 3 balanced batches
+    base = n // 3
+    remainder = n - base * 3
+    sizes = [base + (1 if i < remainder else 0) for i in range(3)]
+
+    scenarios = []
+    errors = []
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futs = [pool.submit(_generate_batch, question, sz, parent, lens) for sz, lens in zip(sizes, _LENSES)]
+        for fut in as_completed(futs):
+            try:
+                scenarios.extend(fut.result())
+            except Exception as e:
+                errors.append(str(e))
+    if not scenarios and errors:
+        raise RuntimeError("all batches failed: " + " | ".join(errors))
+    return scenarios[:n]
 
 
 def embed_texts(texts):
@@ -240,9 +314,9 @@ def handler(event, context):
     question = (body.get("question") or "").strip()
     parent = body.get("parent")
     try:
-        n = int(body.get("n") or (6 if parent else 30))
+        n = int(body.get("n") or (6 if parent else 24))
     except Exception:
-        n = 6 if parent else 30
+        n = 6 if parent else 24
     n = max(3, min(40, n))
 
     if not question:
@@ -250,26 +324,48 @@ def handler(event, context):
     if not COHERE_API_KEY:
         return _resp(500, {"error": "COHERE_API_KEY not configured"})
 
+    ckey = _cache_key(question, parent, n)
+    cached = _cache_get(ckey)
+    if cached is not None:
+        return _resp(200, cached)
+
     try:
+        t0 = time.time()
         scenarios = generate_scenarios(question, n=n, parent=parent)
         if not scenarios:
             return _resp(502, {"error": "no scenarios generated"})
+        t_chat = time.time() - t0
 
         texts = [f"{s['title']}. {s['description']}" for s in scenarios]
-        embeddings = embed_texts(texts)
-        relevance = rerank_docs(question, texts)
+
+        # embed + rerank in parallel — they're independent
+        t1 = time.time()
+        embeddings = None; relevance = None; err = []
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_e = pool.submit(embed_texts, texts)
+            f_r = pool.submit(rerank_docs, question, texts)
+            try: embeddings = f_e.result()
+            except Exception as e: err.append(f"embed: {e}")
+            try: relevance = f_r.result()
+            except Exception as e: err.append(f"rerank: {e}")
+        if err:
+            raise RuntimeError("; ".join(err))
+        t_er = time.time() - t1
 
         for s, r in zip(scenarios, relevance):
             s["relevance"] = r
 
         edges = build_edges(embeddings, k=3)
 
-        return _resp(200, {
+        result = {
             "question": question,
             "parent": parent,
             "scenarios": scenarios,
             "embeddings": embeddings,
             "edges": edges,
-        })
+            "timing": {"chat_s": round(t_chat, 1), "embed_rerank_s": round(t_er, 1)},
+        }
+        _cache_put(ckey, result)
+        return _resp(200, result)
     except Exception as e:
         return _resp(500, {"error": str(e)})

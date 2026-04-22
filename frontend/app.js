@@ -98,7 +98,7 @@ async function ask(q) {
 
   startLoadingSequence();
   try {
-    const data = await callAPI({ question: q, n: 30 });
+    const data = await callAPI({ question: q, n: 24 });
     ingest(data, null);
     setStatus("ok", `${state.nodes.length} echoes mapped`);
     resetBtn.hidden = false;
@@ -144,9 +144,8 @@ function startLoadingSequence(override) {
   btnLabel.textContent = "…";
 
   const phases = override ? [override] : [
-    "querying Command R+ · generating 30 scenarios",
-    "querying Embed v4 · computing 256-d vectors",
-    "querying Rerank · scoring relevance",
+    "querying Command R+ · generating scenarios (two parallel batches)",
+    "computing embeddings + relevance (parallel)",
     "projecting semantic plane",
   ];
   let i = 0;
@@ -155,7 +154,7 @@ function startLoadingSequence(override) {
   loadingInterval = setInterval(() => {
     i = Math.min(i + 1, phases.length - 1);
     setStatus("loading", phases[i]);
-  }, 6500);
+  }, 9000);
 }
 function stopLoading() {
   state.loading = false;
