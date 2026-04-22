@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ECHOES / semantic futures cartography</title>
+<meta name="description" content="An instrument for mapping possible futures. Ask a question; watch Cohere generate, embed, and rank 30 divergent scenarios projected into a semantic plane." />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Sans:wght@300;400;500;600&family=IBM+Plex+Mono:wght@300;400;500&display=swap" rel="stylesheet" />
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="grain"></div>
+  <div class="vignette"></div>
+
+  <!-- ========== TOP RAIL ========== -->
+  <header class="rail">
+    <div class="rail-left">
+      <span class="mark">E/</span>
+      <span class="rail-meta"><em>echoes</em>&nbsp;&nbsp;·&nbsp;&nbsp;semantic futures cartography</span>
+    </div>
+    <div class="rail-right">
+      <span class="rail-meta">v0.1</span>
+      <span class="rail-sep">/</span>
+      <span class="rail-meta">powered by <a href="https://cohere.com" target="_blank" rel="noopener">cohere</a></span>
+    </div>
+  </header>
+
+  <!-- ========== INTRO ========== -->
+  <section id="intro" class="intro">
+    <div class="intro-inner">
+      <p class="kicker">an instrument for mapping possible futures</p>
+
+      <h1 class="headline">
+        Ask the universe<br/>
+        <span class="headline-italic">a single question.</span>
+      </h1>
+
+      <p class="lede">
+        Pose a question about what might happen — technological, political, personal, planetary.
+        The instrument returns <span class="tick">thirty divergent futures</span>, projects them into a semantic plane, and lets you walk through the map.
+      </p>
+
+      <!-- HOW IT WORKS — 3 steps -->
+      <ol class="steps" aria-label="how it works">
+        <li>
+          <span class="step-num">01</span>
+          <span class="step-label">GENERATE</span>
+          <span class="step-body">Cohere <em>Command&nbsp;R+</em> imagines thirty distinct scenarios — utopian, mundane, black-swan — each with optimism, likelihood, and time-horizon.</span>
+        </li>
+        <li>
+          <span class="step-num">02</span>
+          <span class="step-label">EMBED</span>
+          <span class="step-body">Cohere <em>Embed&nbsp;v4</em> converts each scenario into a 256-dimensional vector. A force-directed layout uses cosine distance to position them.</span>
+        </li>
+        <li>
+          <span class="step-num">03</span>
+          <span class="step-label">RERANK</span>
+          <span class="step-body">Cohere <em>Rerank</em> scores each scenario's relevance to your question. The most on-point futures glow; click any node to branch into that timeline.</span>
+        </li>
+      </ol>
+
+      <form id="query-form" class="query-form" autocomplete="off">
+        <label class="field">
+          <span class="field-label">QUERY</span>
+          <input id="query" type="text" maxlength="280"
+                 placeholder="what happens to the internet in the age of AI agents?" />
+          <button id="submit" type="submit">
+            <span class="btn-label">run</span>
+            <span class="btn-arrow">→</span>
+            <span class="btn-spin" hidden></span>
+          </button>
+        </label>
+
+        <div class="sample-row">
+          <span class="sample-label">examples</span>
+          <button type="button" class="sample">what if AI replaces programmers?</button>
+          <button type="button" class="sample">how will cities change by 2050?</button>
+          <button type="button" class="sample">what happens to college?</button>
+          <button type="button" class="sample">will humans live on mars?</button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <!-- ========== VIZ ========== -->
+  <section id="viz-wrap" class="viz-wrap" hidden>
+    <div class="viz-header">
+      <div class="vh-left">
+        <div class="vh-kicker">QUERY</div>
+        <div id="vh-question" class="vh-question">—</div>
+      </div>
+      <div class="vh-right">
+        <div id="status-cell" class="status-cell">
+          <span class="status-dot"></span>
+          <span id="status-text">idle</span>
+        </div>
+        <button id="reset-btn" class="link-btn" hidden>new query ↺</button>
+      </div>
+    </div>
+
+    <div class="viz-grid">
+      <!-- LEFT: the map -->
+      <div id="graph-container" class="graph-container">
+        <svg id="graph"></svg>
+
+        <!-- axis labels -->
+        <div class="axis ax-y">semantic<br/>distance</div>
+        <div class="axis ax-x">semantic distance →</div>
+
+        <!-- coordinate readout -->
+        <div id="coord" class="coord">
+          <div><span>N</span><span id="c-n">0</span></div>
+          <div><span>EDGES</span><span id="c-e">0</span></div>
+          <div><span>DEPTH</span><span id="c-d">0</span></div>
+        </div>
+
+        <!-- legend -->
+        <div class="legend">
+          <div class="legend-title">LEGEND</div>
+
+          <div class="legend-row">
+            <span class="legend-key">fill</span>
+            <span class="legend-gradient" aria-hidden="true"></span>
+          </div>
+          <div class="legend-captions">
+            <span>dystopian</span><span>neutral</span><span>utopian</span>
+          </div>
+
+          <div class="legend-row">
+            <span class="legend-key">radius</span>
+            <span class="legend-sizes">
+              <span class="ring ring-sm"></span>
+              <span class="ring ring-md"></span>
+              <span class="ring ring-lg"></span>
+            </span>
+          </div>
+          <div class="legend-captions">
+            <span>unlikely</span><span></span><span>almost certain</span>
+          </div>
+
+          <div class="legend-row">
+            <span class="legend-key">glow</span>
+            <span class="legend-relevance"></span>
+          </div>
+          <div class="legend-captions">
+            <span>peripheral</span><span></span><span>on-point</span>
+          </div>
+
+          <div class="legend-divider"></div>
+          <div class="legend-hint">
+            <span>↯ click</span> <i>branch into timeline</i><br/>
+            <span>⇄ drag</span> <i>rearrange nodes</i><br/>
+            <span>⌖ scroll</span> <i>zoom</i>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT: inspector -->
+      <aside id="detail" class="inspector" aria-live="polite">
+        <div id="inspector-empty" class="inspector-empty">
+          <div class="ie-row">
+            <div class="ie-cell"><span class="ie-k">instrument</span><span class="ie-v">ECHOES v0.1</span></div>
+            <div class="ie-cell"><span class="ie-k">mode</span><span class="ie-v">awaiting query</span></div>
+          </div>
+          <div class="ie-divider"></div>
+          <p class="ie-hint">
+            Submit a question above. When the map loads, hover any node to preview it, or click to open the inspector and branch a new timeline from that scenario.
+          </p>
+          <div class="ie-divider"></div>
+          <div class="ie-row">
+            <div class="ie-cell"><span class="ie-k">chat</span><span class="ie-v">command-a-03-2025</span></div>
+            <div class="ie-cell"><span class="ie-k">embed</span><span class="ie-v">embed-v4.0</span></div>
+            <div class="ie-cell"><span class="ie-k">rerank</span><span class="ie-v">rerank-v3.5</span></div>
+          </div>
+        </div>
+
+        <div id="inspector-card" class="inspector-card" hidden>
+          <div class="ic-head">
+            <div class="ic-tag" id="d-tag">—</div>
+            <button class="close-btn" id="close-detail" aria-label="close">✕</button>
+          </div>
+          <h2 id="d-title">—</h2>
+          <p id="d-desc">—</p>
+
+          <div class="ic-metrics">
+            <div class="metric">
+              <div class="metric-head"><span>OPTIMISM</span><span id="d-opt-n">—</span></div>
+              <div class="metric-bar"><div id="d-opt" class="metric-fill opt"></div></div>
+            </div>
+            <div class="metric">
+              <div class="metric-head"><span>LIKELIHOOD</span><span id="d-lik-n">—</span></div>
+              <div class="metric-bar"><div id="d-lik" class="metric-fill lik"></div></div>
+            </div>
+            <div class="metric">
+              <div class="metric-head"><span>RELEVANCE</span><span id="d-rel-n">—</span></div>
+              <div class="metric-bar"><div id="d-rel" class="metric-fill rel"></div></div>
+            </div>
+          </div>
+
+          <dl class="ic-meta">
+            <div><dt>HORIZON</dt><dd id="d-horizon">—</dd></div>
+            <div><dt>ACTORS</dt><dd id="d-actors">—</dd></div>
+            <div><dt>DEPTH</dt><dd id="d-depth">—</dd></div>
+          </dl>
+
+          <button id="branch-btn" class="branch-btn">
+            <span>branch this timeline</span>
+            <span class="arr">⤴</span>
+          </button>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <div>ECHOES · an instrument for possibility, not prediction.</div>
+    <div>
+      <a href="https://github.com/anishesg/echoes" target="_blank" rel="noopener">source</a>
+      &nbsp;/&nbsp;
+      <a href="https://cohere.com" target="_blank" rel="noopener">cohere</a>
+    </div>
+  </footer>
+
+  <div id="tooltip" class="tooltip" hidden></div>
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

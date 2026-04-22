@@ -1,0 +1,2 @@
+# echoes uses only the python stdlib — this file exists for Railway nixpacks
+# compatibility and future expansion.

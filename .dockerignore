@@ -1,0 +1,15 @@
+.git
+.gitignore
+.DS_Store
+__pycache__
+*.pyc
+*.pyo
+deploy/
+backend/test_local.py
+backend/local_server.py
+node_modules
+.venv
+venv
+.env
+.env.*
+*.log

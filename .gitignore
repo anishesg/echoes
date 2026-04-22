@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.DS_Store
+deploy/_build/
+.env
+.env.*
+*.log
+node_modules/
+.venv/
+venv/
+
+# legacy / local-only
+backend/local_server.py
+backend/test_local.py
+deploy/
+
