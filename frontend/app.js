@@ -13,6 +13,8 @@ const state = {
   nextId: 0,
   loading: false,
   selectedId: null,
+  gen: 0,            // bumped on every reset / new query — used to drop stale in-flight responses
+  abort: null,       // AbortController for the current fetch
 };
 
 // ---------- elements ----------
@@ -69,12 +71,30 @@ branchBtn.addEventListener("click", () => {
   branchFrom(n);
 });
 
-function resetAll() {
-  state.nodes = []; state.links = []; state.nextId = 0; state.selectedId = null; state._selected = null;
+function hardClearGraph() {
   if (state.simulation) { state.simulation.stop(); state.simulation = null; }
-  const svg = d3.select("#graph"); svg.selectAll("*").remove();
+  const svgEl = d3.select("#graph"); svgEl.selectAll("*").remove();
+  svgEl.on(".zoom", null).on("click", null);
+  gRoot = gLinks = gNodes = gLabels = zoom = null;
+  state.nodes = []; state.links = []; state.nextId = 0;
+  state.selectedId = null; state._selected = null;
+  hideTooltip();
+}
+
+function resetAll() {
+  state.gen++;
+  if (state.abort) { try { state.abort.abort(); } catch (_) {} state.abort = null; }
+  clearInterval(loadingInterval); loadingInterval = null;
+  state.loading = false;
+  submitBtn.disabled = false;
+  btnSpin.hidden = true;
+  if (btnArrow) btnArrow.style.opacity = "1";
+  btnLabel.textContent = "run";
+
+  hardClearGraph();
   vizWrap.hidden = true;
   intro.hidden = false;
+  resetBtn.hidden = true;
   showInspectorEmpty();
   setStatus("idle", "");
   input.value = "";
@@ -83,11 +103,12 @@ function resetAll() {
 }
 
 // ---------- network ----------
-async function callAPI(payload) {
+async function callAPI(payload, signal) {
   const res = await fetch(API, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal,
   });
   if (!res.ok) {
     const t = await res.text();
@@ -99,35 +120,47 @@ async function callAPI(payload) {
 // ---------- ask / branch ----------
 async function ask(q) {
   if (!q || state.loading) return;
+
+  // cancel any in-flight fetch from prior query and bump generation
+  if (state.abort) { try { state.abort.abort(); } catch (_) {} }
+  state.abort = new AbortController();
+  state.gen++;
+  const myGen = state.gen;
+
   intro.hidden = true;
   vizWrap.hidden = false;
   resetBtn.hidden = true;
 
   state.question = q;
-  state.nodes = []; state.links = []; state.nextId = 0;
-  state.selectedId = null; state._selected = null;
-  if (state.simulation) { state.simulation.stop(); state.simulation = null; }
-  d3.select("#graph").selectAll("*").remove();
+  hardClearGraph();
   updateCoords();
   showInspectorEmpty();
   el("vh-question").textContent = q;
 
   startLoadingSequence();
   try {
-    const data = await callAPI({ question: q, n: 24 });
+    const data = await callAPI({ question: q, n: 24 }, state.abort.signal);
+    if (myGen !== state.gen) return;   // stale — user moved on
     ingest(data, null);
     setStatus("ok", `${state.nodes.length} echoes mapped`);
     resetBtn.hidden = false;
   } catch (e) {
+    if (e.name === "AbortError" || myGen !== state.gen) return;
     setStatus("err", "error: " + e.message);
     showToast(e.message);
   } finally {
-    stopLoading();
+    if (myGen === state.gen) stopLoading();
   }
 }
 
 async function branchFrom(parentNode) {
   if (state.loading) return;
+
+  if (state.abort) { try { state.abort.abort(); } catch (_) {} }
+  state.abort = new AbortController();
+  state.gen++;
+  const myGen = state.gen;
+
   showInspectorEmpty();
   startLoadingSequence(`branching from "${parentNode.title}"`);
   try {
@@ -139,14 +172,16 @@ async function branchFrom(parentNode) {
         horizon_years: parentNode.horizon_years,
       },
       n: 6,
-    });
+    }, state.abort.signal);
+    if (myGen !== state.gen) return;
     ingest(data, parentNode);
     setStatus("ok", `branched · ${state.nodes.length} echoes total`);
   } catch (e) {
+    if (e.name === "AbortError" || myGen !== state.gen) return;
     setStatus("err", e.message);
     showToast(e.message);
   } finally {
-    stopLoading();
+    if (myGen === state.gen) stopLoading();
   }
 }
 
