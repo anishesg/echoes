@@ -11,10 +11,10 @@
   --line:         #24242a;   /* hairlines */
   --line-2:       #2f2f38;
 
-  --paper:        #e8e7e0;   /* warm off-white */
-  --paper-2:      #cfcdc3;   /* secondary */
-  --paper-3:      #8c8a80;   /* dim */
-  --paper-4:      #53524d;   /* very dim */
+  --paper:        #edece5;   /* warm off-white */
+  --paper-2:      #d8d6cb;   /* secondary */
+  --paper-3:      #9a988d;   /* dim */
+  --paper-4:      #5b5a53;   /* very dim */
 
   --signal:       #ff6a1f;   /* instrument amber — the one accent */
   --signal-glow:  rgba(255, 106, 31, 0.35);
@@ -137,9 +137,9 @@ a:hover { text-decoration-color: var(--signal); color: var(--signal); }
   max-width: 760px;
   margin: 0;
   font-size: 19px;
-  line-height: 1.55;
+  line-height: 1.58;
   color: var(--paper-2);
-  font-weight: 300;
+  font-weight: 400;
 }
 .lede .tick {
   position: relative;
@@ -194,10 +194,10 @@ a:hover { text-decoration-color: var(--signal); color: var(--signal); }
 }
 .step-body {
   grid-row: 2; grid-column: 1 / 4;
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: 14.5px;
+  line-height: 1.6;
   color: var(--paper-2);
-  font-weight: 300;
+  font-weight: 400;
 }
 .step-body em {
   font-family: var(--serif);
@@ -429,7 +429,32 @@ a:hover { text-decoration-color: var(--signal); color: var(--signal); }
 .node { cursor: pointer; }
 .node .core-ring { transition: stroke-opacity 0.2s, stroke-width 0.2s; }
 .node:hover .core-ring { stroke-opacity: 1; stroke-width: 1.6; }
-.link { pointer-events: none; }
+.node:hover .core-fill { filter: brightness(1.15); }
+.node .core-fill { transition: filter 0.2s; }
+
+/* ---- graph edges ---- */
+.link { pointer-events: none; fill: none; }
+.link.link--primary {
+  animation: flow 14s linear infinite;
+}
+@keyframes flow {
+  to { stroke-dashoffset: -120; }
+}
+
+/* labels sitting on the graph plane */
+.lab-bg { fill: rgba(11,11,13,0.72); }
+.node-label {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  fill: var(--paper-2);
+  paint-order: stroke;
+  stroke: #0b0b0d;
+  stroke-width: 3.2;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.node-label.lab--primary { fill: var(--paper); }
 
 /* axis labels */
 .axis {
@@ -564,7 +589,7 @@ a:hover { text-decoration-color: var(--signal); color: var(--signal); }
   line-height: 1.1;
 }
 .ie-divider { height: 1px; background: var(--line); margin: 6px 0; }
-.ie-hint { margin: 0; color: var(--paper-2); }
+.ie-hint { margin: 0; color: var(--paper-2); font-weight: 400; font-size: 14.5px; line-height: 1.6; }
 
 .inspector-card { display: flex; flex-direction: column; height: 100%; }
 .ic-head {
@@ -607,10 +632,10 @@ a:hover { text-decoration-color: var(--signal); color: var(--signal); }
 }
 .inspector-card > p {
   margin: 0 0 22px;
-  font-size: 14.5px;
-  line-height: 1.6;
+  font-size: 15px;
+  line-height: 1.65;
   color: var(--paper-2);
-  font-weight: 300;
+  font-weight: 400;
 }
 
 .ic-metrics { display: flex; flex-direction: column; gap: 12px; margin-bottom: 22px; }
@@ -664,7 +689,7 @@ a:hover { text-decoration-color: var(--signal); color: var(--signal); }
 .ic-meta dd {
   margin: 0;
   font-family: var(--sans);
-  font-weight: 300;
+  font-weight: 400;
   font-size: 13.5px;
   color: var(--paper);
 }

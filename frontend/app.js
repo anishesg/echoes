@@ -233,12 +233,30 @@ function initSvg() {
   svg.selectAll("*").remove();
   const defs = svg.append("defs");
 
-  // subtle node glow filter
-  const f = defs.append("filter").attr("id", "soft").attr("x", "-60%").attr("y", "-60%").attr("width", "220%").attr("height", "220%");
-  f.append("feGaussianBlur").attr("stdDeviation", 2.2).attr("result", "b");
-  const m = f.append("feMerge");
+  // soft halo
+  const fSoft = defs.append("filter").attr("id", "soft").attr("x", "-60%").attr("y", "-60%").attr("width", "220%").attr("height", "220%");
+  fSoft.append("feGaussianBlur").attr("stdDeviation", 2.6).attr("result", "b");
+  const m = fSoft.append("feMerge");
   m.append("feMergeNode").attr("in", "b");
   m.append("feMergeNode").attr("in", "SourceGraphic");
+
+  // subtle edge bloom
+  const fEdge = defs.append("filter").attr("id", "edge-bloom").attr("x", "-20%").attr("y", "-20%").attr("width", "140%").attr("height", "140%");
+  fEdge.append("feGaussianBlur").attr("stdDeviation", 0.7);
+
+  // node spherical gradient (cool-warm depth)
+  const g1 = defs.append("radialGradient").attr("id", "node-sheen")
+    .attr("cx", "35%").attr("cy", "32%").attr("r", "75%");
+  g1.append("stop").attr("offset", "0%").attr("stop-color", "#ffffff").attr("stop-opacity", 0.32);
+  g1.append("stop").attr("offset", "42%").attr("stop-color", "#ffffff").attr("stop-opacity", 0.05);
+  g1.append("stop").attr("offset", "100%").attr("stop-color", "#000000").attr("stop-opacity", 0.55);
+
+  // edge color gradient (warm-tinted)
+  const eg = defs.append("linearGradient").attr("id", "edge-grad")
+    .attr("gradientUnits", "userSpaceOnUse");
+  eg.append("stop").attr("offset", "0%").attr("stop-color", "#d8b78a").attr("stop-opacity", 0.0);
+  eg.append("stop").attr("offset", "50%").attr("stop-color", "#d8b78a").attr("stop-opacity", 0.9);
+  eg.append("stop").attr("offset", "100%").attr("stop-color", "#d8b78a").attr("stop-opacity", 0.0);
 
   gRoot = svg.append("g");
   gLinks = gRoot.append("g").attr("class", "links");
@@ -271,19 +289,44 @@ function render() {
   const w = svg.node().clientWidth;
   const h = svg.node().clientHeight;
 
-  // ----- LINKS -----
-  const linkSel = gLinks.selectAll("line.link").data(state.links, (d) => {
+  // ----- LINKS (curved, warm-tinted, with flow on the strongest ones) -----
+  // Pre-filter: drop weakest similarity edges to de-clutter
+  const topThreshold = 0.45;
+  const linksToShow = state.links.filter((l) => l.kind === "branch" || l.weight >= topThreshold);
+  // Mark the top-N most similar per node for flow animation
+  const flowSet = new Set();
+  const byNode = {};
+  linksToShow.forEach((l) => {
+    if (l.kind !== "sim") return;
+    const a = typeof l.source === "object" ? l.source.id : l.source;
+    const b = typeof l.target === "object" ? l.target.id : l.target;
+    byNode[a] = byNode[a] || []; byNode[b] = byNode[b] || [];
+    byNode[a].push(l); byNode[b].push(l);
+  });
+  Object.values(byNode).forEach((arr) => {
+    arr.sort((x, y) => y.weight - x.weight);
+    if (arr[0]) flowSet.add(arr[0]);
+  });
+
+  const linkSel = gLinks.selectAll("path.link").data(linksToShow, (d) => {
     const s = typeof d.source === "object" ? d.source.id : d.source;
     const t = typeof d.target === "object" ? d.target.id : d.target;
     return `${s}-${t}-${d.kind}`;
   });
   linkSel.exit().remove();
-  const linkEnter = linkSel.enter().append("line")
-    .attr("class", "link")
-    .attr("stroke", (d) => d.kind === "branch" ? "#ff6a1f" : "#2f2f38")
-    .attr("stroke-opacity", (d) => d.kind === "branch" ? 0.55 : Math.max(0.08, Math.pow(d.weight, 2) * 0.5))
-    .attr("stroke-width", (d) => d.kind === "branch" ? 1 : Math.max(0.3, d.weight * 0.9))
-    .attr("stroke-dasharray", (d) => d.kind === "branch" ? "2 3" : null);
+  const linkEnter = linkSel.enter().append("path")
+    .attr("class", (d) => "link" + (flowSet.has(d) ? " link--primary" : ""))
+    .attr("fill", "none")
+    .attr("stroke-linecap", "round")
+    .attr("filter", (d) => d.weight > 0.75 || d.kind === "branch" ? "url(#edge-bloom)" : null)
+    .attr("stroke", (d) => d.kind === "branch" ? "#ff6a1f" : "#c9a977")
+    .attr("stroke-opacity", (d) => d.kind === "branch" ? 0.8 : 0.22 + Math.pow(d.weight, 1.6) * 0.55)
+    .attr("stroke-width", (d) => d.kind === "branch" ? 1.2 : 0.5 + d.weight * 1.6)
+    .attr("stroke-dasharray", (d) => {
+      if (d.kind === "branch") return "2 4";
+      if (flowSet.has(d)) return "1 6";
+      return null;
+    });
   const allLinks = linkEnter.merge(linkSel);
 
   // ----- NODES -----
@@ -297,32 +340,48 @@ function render() {
     .on("mouseleave", hideTooltip)
     .on("click", (ev, d) => { ev.stopPropagation(); selectNode(d); });
 
-  // outer relevance halo (only if relevant)
+  // ambient halo (high-relevance only) — amber-tinted
+  nodeEnter.append("circle")
+    .attr("class", "halo-outer")
+    .attr("r", (d) => nodeRadius(d) + 10)
+    .attr("fill", "none")
+    .attr("stroke", "#ff9a4d")
+    .attr("stroke-opacity", (d) => Math.pow(d.relevance || 0, 1.6) * 0.22)
+    .attr("stroke-width", 0.8)
+    .attr("filter", (d) => (d.relevance || 0) > 0.3 ? "url(#soft)" : null);
+
+  // inner glow halo — paper
   nodeEnter.append("circle")
     .attr("class", "halo")
     .attr("r", (d) => nodeRadius(d) + 5)
     .attr("fill", "none")
-    .attr("stroke", "#e8e7e0")
-    .attr("stroke-opacity", (d) => Math.pow(d.relevance || 0, 1.2) * 0.6)
+    .attr("stroke", "#edece5")
+    .attr("stroke-opacity", (d) => Math.pow(d.relevance || 0, 1.3) * 0.55)
     .attr("stroke-width", 0.6)
-    .attr("filter", (d) => (d.relevance || 0) > 0.25 ? "url(#soft)" : null);
+    .attr("filter", (d) => (d.relevance || 0) > 0.2 ? "url(#soft)" : null);
 
-  // core fill (optimism color)
+  // body: solid optimism color
   nodeEnter.append("circle")
     .attr("class", "core-fill")
     .attr("r", (d) => nodeRadius(d))
     .attr("fill", (d) => optimismColor(d.optimism))
-    .attr("fill-opacity", 0.85)
-    .attr("stroke", "none");
+    .attr("fill-opacity", 0.92);
 
-  // crisp outline ring — the "instrument" look
+  // spherical sheen (white highlight + dark underside) — makes nodes feel 3D
+  nodeEnter.append("circle")
+    .attr("class", "sheen")
+    .attr("r", (d) => nodeRadius(d))
+    .attr("fill", "url(#node-sheen)")
+    .attr("pointer-events", "none");
+
+  // crisp outline ring
   nodeEnter.append("circle")
     .attr("class", "core-ring")
     .attr("r", (d) => nodeRadius(d))
     .attr("fill", "none")
     .attr("stroke", "#0b0b0d")
-    .attr("stroke-width", 1)
-    .attr("stroke-opacity", 0.9);
+    .attr("stroke-width", 1.1)
+    .attr("stroke-opacity", 0.95);
 
   // depth indicator: dashed outer ring for branched nodes
   nodeEnter.filter((d) => d.depth > 0).append("circle")
@@ -330,31 +389,23 @@ function render() {
     .attr("r", (d) => nodeRadius(d) + 3)
     .attr("fill", "none")
     .attr("stroke", "#ff6a1f")
-    .attr("stroke-width", 0.7)
-    .attr("stroke-dasharray", "1.5 2.5")
-    .attr("stroke-opacity", 0.7);
+    .attr("stroke-width", 0.8)
+    .attr("stroke-dasharray", "1.8 3")
+    .attr("stroke-opacity", 0.8);
 
   const allNodes = nodeEnter.merge(nodeSel);
 
-  // ----- LABELS (only for high-relevance or depth>0) -----
+  // ----- LABELS (high-relevance / branched only, cleaner stroke) -----
   const labelData = state.nodes.filter((n) => (n.relevance || 0) > 0.35 || n.depth > 0);
-  const labSel = gLabels.selectAll("text.lab").data(labelData, (d) => d.id);
+  const labSel = gLabels.selectAll("text.node-label").data(labelData, (d) => d.id);
   labSel.exit().remove();
   const labEnter = labSel.enter().append("text")
-    .attr("class", "lab")
-    .attr("font-family", "IBM Plex Mono, monospace")
-    .attr("font-size", 10)
-    .attr("fill", "#cfcdc3")
-    .attr("stroke", "#0b0b0d")
-    .attr("stroke-width", 3)
-    .attr("paint-order", "stroke")
+    .attr("class", (d) => "node-label" + ((d.relevance || 0) > 0.55 || d.depth > 0 ? " lab--primary" : ""))
     .attr("text-anchor", "start")
-    .attr("dx", 10)
-    .attr("dy", 4)
-    .style("pointer-events", "none")
-    .text((d) => truncate(d.title, 38));
-  const allLabels = labEnter.merge(labSel);
-  allLabels.text((d) => truncate(d.title, 38));
+    .text((d) => truncate(d.title, 34));
+  const allLabels = labEnter.merge(labSel)
+    .attr("class", (d) => "node-label" + ((d.relevance || 0) > 0.55 || d.depth > 0 ? " lab--primary" : ""))
+    .text((d) => truncate(d.title, 34));
 
   // ----- simulation -----
   if (!state.simulation) {
@@ -368,11 +419,27 @@ function render() {
         .distance((l) => 70 + (1 - l.weight) * 220)
         .strength((l) => l.kind === "branch" ? 0.9 : Math.pow(l.weight, 2) * 0.55))
       .on("tick", () => {
-        allLinks
-          .attr("x1", (d) => d.source.x).attr("y1", (d) => d.source.y)
-          .attr("x2", (d) => d.target.x).attr("y2", (d) => d.target.y);
+        allLinks.attr("d", (d) => {
+          const sx = d.source.x, sy = d.source.y;
+          const tx = d.target.x, ty = d.target.y;
+          // gentle quadratic curve — stable per-edge offset from source+target ids
+          const s = typeof d.source === "object" ? d.source.id : d.source;
+          const t = typeof d.target === "object" ? d.target.id : d.target;
+          const k = ((s * 131 + t * 197) % 17) / 17 - 0.5; // -0.5..0.5
+          const mx = (sx + tx) / 2;
+          const my = (sy + ty) / 2;
+          const dx = tx - sx, dy = ty - sy;
+          // perpendicular offset, scaled by edge length & k
+          const len = Math.sqrt(dx * dx + dy * dy) || 1;
+          const off = Math.min(60, len * 0.18) * k;
+          const cx = mx - (dy / len) * off;
+          const cy = my + (dx / len) * off;
+          return `M${sx},${sy} Q${cx},${cy} ${tx},${ty}`;
+        });
         allNodes.attr("transform", (d) => `translate(${d.x},${d.y})`);
-        allLabels.attr("x", (d) => d.x).attr("y", (d) => d.y);
+        allLabels
+          .attr("x", (d) => d.x + nodeRadius(d) + 8)
+          .attr("y", (d) => d.y + 3.5);
       });
   }
   state.simulation.nodes(state.nodes);
