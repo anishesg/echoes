@@ -44,8 +44,24 @@ const coordD = el("c-d");
 // ---------- events ----------
 form.addEventListener("submit", (e) => { e.preventDefault(); ask(input.value.trim()); });
 document.querySelectorAll(".sample").forEach((b) => {
-  b.addEventListener("click", () => { input.value = b.textContent; ask(b.textContent); });
+  b.addEventListener("click", () => { input.value = b.textContent.replace(/^⚡ /, ''); ask(input.value); });
 });
+
+// mark seeded sample queries with an "instant" bolt so users know they're pre-cached
+(async () => {
+  try {
+    const res = await fetch(API, { method: "GET" });
+    if (!res.ok) return;
+    const meta = await res.json();
+    const seeded = new Set((meta.seeded_queries || []).map(q => q.toLowerCase().trim()));
+    document.querySelectorAll(".sample").forEach((b) => {
+      if (seeded.has(b.textContent.toLowerCase().trim())) {
+        b.classList.add("sample--seeded");
+        b.textContent = "⚡ " + b.textContent;
+      }
+    });
+  } catch (_) {}
+})();
 resetBtn.addEventListener("click", resetAll);
 closeDetail.addEventListener("click", () => { showInspectorEmpty(); clearSelection(); });
 branchBtn.addEventListener("click", () => {

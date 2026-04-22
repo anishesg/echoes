@@ -311,6 +311,8 @@ a:hover { text-decoration-color: var(--signal); color: var(--signal); }
   border-color: var(--signal);
   background: rgba(255, 106, 31, 0.06);
 }
+.sample--seeded { color: var(--paper-2); border-color: var(--line-2); }
+.sample--seeded::before { content: ""; }
 
 /* ==============================================================
    VIZ

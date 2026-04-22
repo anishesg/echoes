@@ -7,6 +7,7 @@ __pycache__
 deploy/
 backend/test_local.py
 backend/local_server.py
+backend/seed_cache.py
 node_modules
 .venv
 venv

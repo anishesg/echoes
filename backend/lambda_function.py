@@ -21,6 +21,33 @@ _CACHE = {}
 _CACHE_ORDER = []
 _CACHE_MAX = 64
 _CACHE_LOCK = threading.Lock()
+_SEED_KEYS = set()  # keys loaded from bundled seed; get artificial delay on hit
+_SEED_LOADED = False
+
+# artificial delay on seed-cache hits so loading animation still plays
+SEED_HIT_DELAY_S = float(os.environ.get("SEED_HIT_DELAY_S", "6"))
+
+
+def _load_seed_once():
+    """Load `cache_seed.json` (if present) into _CACHE. Called lazily on first handler invocation."""
+    global _SEED_LOADED
+    if _SEED_LOADED:
+        return
+    _SEED_LOADED = True
+    seed_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cache_seed.json")
+    if not os.path.isfile(seed_path):
+        return
+    try:
+        with open(seed_path) as f:
+            data = json.load(f)
+        with _CACHE_LOCK:
+            for key, entry in data.items():
+                _CACHE[key] = entry["payload"]
+                _CACHE_ORDER.append(key)
+                _SEED_KEYS.add(key)
+        print(f"[seed] loaded {len(data)} pre-cached queries", flush=True)
+    except Exception as e:
+        print(f"[seed] failed to load {seed_path}: {e}", flush=True)
 
 
 def _cache_key(question, parent, n):
@@ -299,9 +326,18 @@ def handler(event, context):
         return {"statusCode": 204, "headers": cors_headers(), "body": ""}
 
     if method == "GET":
-        return _resp(200, {"ok": True, "service": "echoes", "models": {
-            "chat": CHAT_MODEL, "embed": EMBED_MODEL, "rerank": RERANK_MODEL
-        }})
+        _load_seed_once()
+        seeded = []
+        for k in _SEED_KEYS:
+            entry = _CACHE.get(k)
+            if entry and entry.get("question"):
+                seeded.append(entry["question"])
+        return _resp(200, {
+            "ok": True,
+            "service": "echoes",
+            "models": {"chat": CHAT_MODEL, "embed": EMBED_MODEL, "rerank": RERANK_MODEL},
+            "seeded_queries": sorted(seeded),
+        })
 
     try:
         body_str = event.get("body") or "{}"
@@ -324,9 +360,15 @@ def handler(event, context):
     if not COHERE_API_KEY:
         return _resp(500, {"error": "COHERE_API_KEY not configured"})
 
+    _load_seed_once()
     ckey = _cache_key(question, parent, n)
     cached = _cache_get(ckey)
     if cached is not None:
+        # Seed hits: artificially delay so the loading animation gets to play out.
+        # This keeps the experience consistent — users don't get whiplash between
+        # instant (cached) and slow (live) queries.
+        if ckey in _SEED_KEYS and SEED_HIT_DELAY_S > 0:
+            time.sleep(SEED_HIT_DELAY_S)
         return _resp(200, cached)
 
     try:

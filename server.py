@@ -120,6 +120,11 @@ def main():
         print("FATAL: COHERE_API_KEY not set", file=sys.stderr)
         sys.exit(1)
     rewrite_config_js()
+    # eager-load the bundled seed cache (safe no-op if the file isn't present)
+    try:
+        lf._load_seed_once()
+    except Exception as e:
+        print(f"[seed] skipped: {e}", file=sys.stderr)
     print(f"→ echoes listening on http://{HOST}:{PORT}")
     ThreadedServer((HOST, PORT), Handler).serve_forever()
 

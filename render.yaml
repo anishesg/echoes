@@ -1,0 +1,18 @@
+# Render Blueprint — auto-provisions the echoes web service from GitHub.
+# Docs: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: echoes
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: COHERE_API_KEY
+        sync: false        # prompted once in the dashboard on first deploy
+      - key: SEED_HIT_DELAY_S
+        value: "6"
+      - key: PYTHONUNBUFFERED
+        value: "1"
